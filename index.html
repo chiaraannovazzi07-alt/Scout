@@ -1831,6 +1831,10 @@ function resolveSkillCode(rawStr) {
       if (item.code) list.push({ token: item.code.toUpperCase(), canonical });
       if (item.aliases) item.aliases.forEach((al) => { if (al) list.push({ token: al.toUpperCase(), canonical }); });
     }
+    // anche il tasto rapido della tastiera (es. w = Alzata) vale come codice; ha priorità più bassa di codici e alias
+    for (const [canonical, item] of Object.entries(cfg.skills)) {
+      if (item.key && !list.some((x) => x.token === item.key.toUpperCase())) list.push({ token: item.key.toUpperCase(), canonical });
+    }
   }
   list.sort((a, b) => b.token.length - a.token.length);
   for (const item of list) {
