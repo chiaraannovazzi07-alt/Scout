@@ -2358,6 +2358,37 @@ const H = {
     if (typeof saveIx === "function") saveIx();
     save(); render();
   },
+  swap_teams: () => {
+    const m = IX.find((x) => x.id == MID);
+    if (!m) return;
+    if ((S.log && S.log.length) || (S.sets && S.sets.length) || S.us || S.th) {
+      alert("La partita ha già azioni o punteggio: l'inversione Noi/Avversari è possibile solo a scout non iniziato (così non si corrompono i dati già raccolti).");
+      return;
+    }
+    if (!confirm("Scambiare Noi e Avversari (rose, formazioni, nomi squadra)?")) return;
+    [S.pl, S.op] = [S.op, S.pl];
+    [S.lu, S.ol] = [S.ol, S.lu];
+    [S.rot, S.orot] = [S.orot || 0, S.rot || 0];
+    S.srv = !S.srv;
+    S.lm = { 0: (S.lm && S.lm[1]) || {}, 1: (S.lm && S.lm[0]) || {} };
+    S.lc = { 0: (S.lc && S.lc[1]) || {}, 1: (S.lc && S.lc[0]) || {} };
+    S.subs = { 0: (S.subs && S.subs[1]) || 0, 1: (S.subs && S.subs[0]) || 0 };
+    S.to = { 0: (S.to && S.to[1]) || 0, 1: (S.to && S.to[0]) || 0 };
+    if (S.init) Object.keys(S.init).forEach((k) => {
+      const o = S.init[k]; if (!o) return;
+      const a = o.lu, b = o.ol;
+      if (b !== undefined) o.lu = b; else delete o.lu;
+      if (a !== undefined) o.ol = a; else delete o.ol;
+    });
+    const t = m.t, a = m.a; m.t = a || undefined; m.a = t || undefined;
+    if (!m.t) delete m.t; if (!m.a) delete m.a;
+    const rid = m.rosterId, oid = m.oppRosterId; m.rosterId = oid; m.oppRosterId = rid;
+    if (!m.rosterId) delete m.rosterId; if (!m.oppRosterId) delete m.oppRosterId;
+    const tid = m.tid, otid = m.oppTid; m.tid = otid; m.oppTid = tid;
+    if (!m.tid) delete m.tid; if (!m.oppTid) delete m.oppTid;
+    m.swapped = !m.swapped;
+    ap = null; lib(); saveIx(); save(); render();
+  },
   save_roster_now: (isOpp) => saveCurrentRosterWithPrompt(isOpp === "1"),
   roster_rep_sel: (id) => { activeRosterReportId = String(id); activeRosterPlayerName = ""; render(); },
   roster_player: (nm) => { activeRosterPlayerName = (activeRosterPlayerName === nm) ? "" : nm; render(); },
@@ -3257,6 +3288,20 @@ document.addEventListener("change", (e) => {
     renderMeeting();
     return;
   }
+  if (c === "role_set") {
+    const t = e.target.dataset.t, i = +e.target.dataset.i, v = e.target.value;
+    if (t === "pl" || t === "op") {
+      const arr = t === "pl" ? S.pl : S.op;
+      if (arr && arr[i]) arr[i].r = v;
+      ap = null; libAll(); save(); render();
+    } else if (t === "tm") {
+      const r = (TM || []).find((x) => String(x.id) === String(e.target.dataset.id));
+      const arr = r && (r.players || r.pl);
+      if (arr && arr[i]) { arr[i].r = v; saveTm(); }
+      render();
+    }
+    return;
+  }
   if (c) H[c](e.target.value);
 });
 document.addEventListener("input", (e) => {
@@ -3623,6 +3668,19 @@ try { IX = JSON.parse(localStorage.getItem("scoutIdx") || "[]"); } catch (e) {}
 try { TM = JSON.parse(localStorage.getItem("scoutTeams") || "[]"); } catch (e) {}
 function renT(id, n) { const t = TM.find((x) => x.id == id); if (!t || !n) return; const old = t.name; t.name = n; IX.forEach((m) => { if (m.tid == id && (!m.t || m.t == old)) m.t = n; }); saveTm(); saveIx(); }
 function saveTm() { try { localStorage.setItem("scoutTeams", JSON.stringify(TM)); } catch (e) {} stampNow(); dirSched(); }
+const ROLE_OPTS = [["", "—"], ["P", "P · Palleggiatrice"], ["S", "S · Schiacciatrice"], ["O", "O · Opposta"], ["C", "C · Centrale"], ["L", "L · Libero"]];
+function roleSelect(t, i, cur, extra) {
+  const c = String(cur || "");
+  const opts = ROLE_OPTS.slice();
+  if (c && !opts.some((o) => o[0] === c)) opts.push([c, c]);
+  return `<select data-c="role_set" data-t="${t}" data-i="${i}" ${extra || ""} style="padding:3px 4px;border-radius:6px;font-size:12px;min-width:74px">${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === c ? " selected" : ""}>${esc(o[0] ? o[1] : "— ruolo —")}</option>`).join("")}</select>`;
+}
+function rosterRoleTable(t, R) {
+  return `<div class="tw" style="margin-top:8px"><table><thead><tr><th>N°</th><th style="text-align:left">Giocatrice</th><th>Ruolo</th></tr></thead><tbody>${
+    (R || []).map((p, i) => `<tr><td><b>#${esc(p.n)}</b></td><td style="text-align:left">${esc(p.name || "")}</td><td>${roleSelect(t, i, p.r)}</td></tr>`).join("") || `<tr><td colspan="3" style="color:var(--mu)">Nessuna giocatrice</td></tr>`
+  }</tbody></table></div>`;
+}
+
 function parsePl(txt) {
   const n = [];
   txt.split("\n").forEach((x) => {
@@ -3641,7 +3699,8 @@ function parsePl(txt) {
 function ini() {
   if (!S.pl.length) for (let i = 1; i <= 12; i++) S.pl.push({ n: "" + i, name: "", r: "" });
   if (S.lu.length != 6) S.lu = S.pl.slice(0, 6).map((p) => p.n);
-  if (!S.op) S.op = Array.from({ length: 12 }, (_, i) => ({ n: "" + (i + 1), name: "" }));
+  if (!S.op) S.op = Array.from({ length: 12 }, (_, i) => ({ n: "" + (i + 1), name: "", r: "" }));
+  S.op.forEach((p) => { if (p.r === undefined) p.r = ""; });
   if (!S.ol || S.ol.length != 6) S.ol = S.op.slice(0, 6).map((p) => p.n);
   if (S.orot === undefined) S.orot = 0;
   if (!S.lm) S.lm = { 0: {}, 1: {} };
@@ -3678,7 +3737,7 @@ function newM() {
   const pl = tpl.length ? JSON.parse(JSON.stringify(tpl)) : JSON.parse(JSON.stringify(S.pl));
   const ns = {
     pl, lu: pl.slice(0, 6).map((p) => p.n), log: [], sets: [], set: 1, us: 0, th: 0, srv: false, rot: 0, orot: 0,
-    preRoll: 4, postRoll: 3, setOffsets: {}, op: Array.from({ length: 12 }, (_, i) => ({ n: "" + (i + 1), name: "" })),
+    preRoll: 4, postRoll: 3, setOffsets: {}, op: Array.from({ length: 12 }, (_, i) => ({ n: "" + (i + 1), name: "", r: "" })),
   };
   ns.ol = ns.op.slice(0, 6).map((p) => p.n);
   try { localStorage.setItem("scoutM_" + id, JSON.stringify(ns)); } catch (e) {}
@@ -5113,7 +5172,7 @@ function buildRostersManagerHtml() {
             ${curPlayers.length ? curPlayers.map((p, idx) => `<tr>
               <td><b>#${esc(p.n)}</b></td>
               <td style="text-align:left">${esc(p.name)}</td>
-              <td>${esc(p.r || "")}</td>
+              <td>${roleSelect("tm", idx, p.r, 'data-id="' + esc(String(cur.id)) + '"')}</td>
               <td>${bt("tm_del_player", `${cur.id}:${idx}`, "✕", "sm")}</td>
             </tr>`).join("") : `<tr><td colspan="4" style="color:var(--mu)">Aggiungi le giocatrici qui sopra</td></tr>`}
           </tbody>
@@ -5151,7 +5210,7 @@ function saveCurrentRosterWithPrompt(isOpponent = false) {
   const playersCopy = srcList.map((p) => ({
     n: String(p.n || ""),
     name: String(p.name || "").trim(),
-    r: String(p.r || "S").trim()
+    r: String(p.r || "").trim()
   }));
 
   TM.push({ id, name: cleanName, players: playersCopy });
@@ -6518,10 +6577,15 @@ function vConfig() {
 function vTeam() {
   const m = IX.find((x) => x.id == MID) || {}, t0 = m.t || "Noi", t1 = m.a || "Avversari";
   const fmtR = (R) => R.map((p) => `${p.n} ${p.name} ${p.r}`.trim()).join("\n");
-  return `${buildRostersManagerHtml()}<div class="cols">
+  const scouted = (S.log && S.log.length) || (S.sets && S.sets.length) || S.us || S.th;
+  return `${buildRostersManagerHtml()}<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    ${bt("swap_teams", "", "⇄ Inverti Noi ↔ Avversari", "sm on")}
+    <span class="sm2" style="flex:1;min-width:220px">Ora <b>Noi</b> = ${esc(t0)} · <b>Avversari</b> = ${esc(t1)}. ${scouted ? "L'inversione è possibile solo prima di iniziare lo scout (partita già avviata)." : "Scambia rose, formazioni e nomi: usalo prima di iniziare lo scout."}</span>
+  </div><div class="cols">
     <div class="card">
       <div class="lbl" style="margin-top:0">Rosa ${esc(t0)} (Numero Nome Ruolo: P/S/O/C/L)</div>
       <textarea id="ro">${esc(fmtR(S.pl))}</textarea>
+      ${rosterRoleTable("pl", S.pl)}
       <div class="row" style="margin-top:6px">${bt("sr", "", "💾 Salva Rosa Noi", "on sm")}${m.tid ? bt("tsv", "", "Aggiorna Squadra in Archivio", "sm") : ""}</div>
       <div class="lbl">Formazione Base Noi (6 numeri separati da spazio)</div>
       <div class="row"><input id="fo" value="${esc(S.lu.join(" "))}">${bt("fo", "", "Applica", "sm")}</div>
@@ -6533,6 +6597,7 @@ function vTeam() {
     <div class="card">
       <div class="lbl" style="margin-top:0">Rosa ${esc(t1)}</div>
       <textarea id="op">${esc(fmtR(S.op))}</textarea>
+      ${rosterRoleTable("op", S.op)}
       <div class="row" style="margin-top:6px">${bt("so", "", "💾 Salva Rosa Avversari", "on sm")}</div>
       <div class="lbl">Formazione Base Avversari (6 numeri)</div>
       <div class="row"><input id="fo2" value="${esc(S.ol.join(" "))}">${bt("fo2", "", "Applica", "sm")}</div>
